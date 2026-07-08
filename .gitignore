@@ -1,0 +1,30 @@
+# Secrets
+.env
+*.pem
+*.key
+*api-key*
+*secret*
+
+# Python environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Raw and processed data
+data/raw/
+data/processed/
+
+# Large dataset archives
+*.zip
+
+# Generated reports
+reports/eda/*.csv
+reports/qa/*.csv
+
+# OS/editor files
+.DS_Store
+.vscode/
