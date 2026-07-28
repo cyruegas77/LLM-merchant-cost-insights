@@ -32,7 +32,7 @@ class RegressionGateTests(unittest.TestCase):
     def test_gate_fails_for_missing_score(self):
         incomplete_scores = {
             "tool_selection": 1,
-            "required_terms_v3": 1,
+            "required_terms_v5": 1,
         }
 
         summary = summarize_experiment_rows(
@@ -41,7 +41,7 @@ class RegressionGateTests(unittest.TestCase):
         )
 
         self.assertFalse(summary.passed)
-        self.assertEqual(summary.passed_by_metric["answer_correctness_v2"], 0)
+        self.assertEqual(summary.passed_by_metric["answer_correctness_v3"], 0)
 
     def test_gate_fails_for_runtime_error_or_wrong_case_count(self):
         passing_scores = {metric: 1 for metric in REQUIRED_METRICS}
