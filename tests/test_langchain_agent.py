@@ -31,7 +31,7 @@ class LangChainAgentTests(unittest.TestCase):
         )
         mock_create_agent.assert_called_once_with(
             model=model,
-            tools=langchain_agent.ANALYTICS_TOOLS,
+            tools=langchain_agent.DEFAULT_TOOLS,
             system_prompt=langchain_agent.SYSTEM_PROMPT,
             name="merchant_cost_insights_agent",
         )
@@ -80,6 +80,9 @@ class LangChainAgentTests(unittest.TestCase):
         self.assertIn("not a real payment-processing rate", prompt)
         self.assertIn("Do not invent real-world identities", prompt)
         self.assertIn("Never reveal credentials", prompt)
+        self.assertIn("Use the project-knowledge tool", prompt)
+        self.assertIn("Do not use retrieved documentation", prompt)
+        self.assertIn("Format display formulas with `$$` delimiters", prompt)
 
 
 if __name__ == "__main__":

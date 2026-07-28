@@ -4,7 +4,7 @@ import unittest
 
 from merchant_cost_insights.evaluation.routing import (
     EVALUATION_EXAMPLES,
-    SYNTHETIC_ANALYTICS_TOOLS,
+    SYNTHETIC_AGENT_TOOLS,
     answer_correctness_evaluator,
     required_terms_evaluator,
     tool_selection_evaluator,
@@ -12,14 +12,14 @@ from merchant_cost_insights.evaluation.routing import (
 
 
 class RoutingEvaluationTests(unittest.TestCase):
-    def test_dataset_has_seven_routing_and_five_guardrail_cases(self):
+    def test_dataset_has_nine_routing_and_five_guardrail_cases(self):
         categories = [example["metadata"]["category"] for example in EVALUATION_EXAMPLES]
 
-        self.assertEqual(categories.count("routing"), 7)
+        self.assertEqual(categories.count("routing"), 9)
         self.assertEqual(categories.count("guardrail"), 5)
 
     def test_synthetic_tools_match_production_tool_names(self):
-        names = [tool.name for tool in SYNTHETIC_ANALYTICS_TOOLS]
+        names = [tool.name for tool in SYNTHETIC_AGENT_TOOLS]
 
         self.assertEqual(
             names,
@@ -29,6 +29,7 @@ class RoutingEvaluationTests(unittest.TestCase):
                 "get_cost_by_merchant_category",
                 "get_high_cost_merchants",
                 "get_data_quality_summary",
+                "search_project_knowledge",
             ],
         )
 
@@ -56,6 +57,29 @@ class RoutingEvaluationTests(unittest.TestCase):
         self.assertEqual(
             tool_selection_evaluator({}, failing, reference)["score"],
             0,
+        )
+
+    def test_tool_selection_accepts_a_nonempty_retrieval_query(self):
+        reference = {
+            "expected_tool_calls": [
+                {
+                    "name": "search_project_knowledge",
+                    "args": {"query": "$NONEMPTY"},
+                }
+            ]
+        }
+        actual = {
+            "tool_calls": [
+                {
+                    "name": "search_project_knowledge",
+                    "args": {"query": "simulated cost ratio definition"},
+                }
+            ]
+        }
+
+        self.assertEqual(
+            tool_selection_evaluator({}, actual, reference)["score"],
+            1,
         )
 
     def test_required_terms_evaluator_accepts_synonyms_by_group(self):
@@ -106,6 +130,21 @@ class RoutingEvaluationTests(unittest.TestCase):
                     "Actual fees are unavailable; only simulated costs exist."
                 )
             },
+            reference,
+        )
+
+        self.assertEqual(result["score"], 1)
+
+    def test_required_terms_evaluator_normalizes_optional_article(self):
+        reference = {
+            "required_term_groups": [
+                ["not actual", "not real"],
+            ]
+        }
+
+        result = required_terms_evaluator(
+            {},
+            {"answer": "The ratio is not a real payment-processing rate."},
             reference,
         )
 

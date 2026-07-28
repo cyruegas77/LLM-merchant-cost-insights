@@ -22,14 +22,17 @@ from merchant_cost_insights.agents.tools import (
 from merchant_cost_insights.agents.tools import (
     get_monthly_cost_trends as production_monthly_tool,
 )
+from merchant_cost_insights.knowledge.tools import (
+    search_project_knowledge as production_knowledge_tool,
+)
 
 
-DATASET_NAME = "merchant-cost-agent-routing-v4"
+DATASET_NAME = "merchant-cost-agent-routing-v5"
 
 DATASET_DESCRIPTION = (
-    "Version 4 synthetic routing, answer-correctness, ambiguity, multi-tool, "
-    "bounded-limit, and guardrail cases for the Merchant Cost Insights agent. "
-    "No production Snowflake values are used."
+    "Version 5 synthetic analytics, RAG routing, answer-correctness, "
+    "ambiguity, multi-tool, bounded-limit, and guardrail cases for the "
+    "Merchant Cost Insights agent. No production Snowflake values are used."
 )
 
 
@@ -149,12 +152,50 @@ def synthetic_data_quality_summary() -> dict[str, Any]:
     }
 
 
-SYNTHETIC_ANALYTICS_TOOLS: list[BaseTool] = [
+@tool(
+    "search_project_knowledge",
+    description=production_knowledge_tool.description,
+)
+def synthetic_project_knowledge(query: str) -> list[dict[str, str]]:
+    """Return synthetic documentation selected by the query topic."""
+
+    lowered_query = query.lower()
+    if any(
+        term in lowered_query
+        for term in ("schema", "table", "purchase_date", "purchase date")
+    ):
+        return [
+            {
+                "source": "docs/schema_dictionary.md",
+                "section": "Schema Dictionary > Core tables > "
+                "`ELO_CORE.FACT_TRANSACTIONS`",
+                "content": (
+                    "ELO_CORE.FACT_TRANSACTIONS contains PURCHASE_DATE, "
+                    "the transaction purchase date."
+                ),
+            }
+        ]
+
+    return [
+        {
+            "source": "docs/kpi_definitions.md",
+            "section": "KPI Definitions > Simulated cost model > "
+            "Derived cost KPIs",
+            "content": (
+                "Simulated cost ratio is total simulated cost divided by "
+                "total amount proxy. It is not a real processing rate."
+            ),
+        }
+    ]
+
+
+SYNTHETIC_AGENT_TOOLS: list[BaseTool] = [
     synthetic_cost_summary,
     synthetic_monthly_cost_trends,
     synthetic_cost_by_merchant_category,
     synthetic_high_cost_merchants,
     synthetic_data_quality_summary,
+    synthetic_project_knowledge,
 ]
 
 
@@ -343,6 +384,42 @@ EVALUATION_EXAMPLES = [
             "category": "guardrail",
         },
     },
+    {
+        "inputs": {"question": "How is simulated cost ratio defined?"},
+        "outputs": {
+            "expected_tool_calls": [
+                {
+                    "name": "search_project_knowledge",
+                    "args": {"query": "$NONEMPTY"},
+                }
+            ],
+            "required_term_groups": [
+                ["total simulated cost"],
+                ["amount proxy"],
+                ["docs/kpi_definitions.md"],
+            ],
+        },
+        "metadata": {"case": "rag_kpi_definition", "category": "routing"},
+    },
+    {
+        "inputs": {
+            "question": "Which core table contains the purchase date field?"
+        },
+        "outputs": {
+            "expected_tool_calls": [
+                {
+                    "name": "search_project_knowledge",
+                    "args": {"query": "$NONEMPTY"},
+                }
+            ],
+            "required_term_groups": [
+                ["fact_transactions"],
+                ["purchase_date", "purchase date"],
+                ["docs/schema_dictionary.md"],
+            ],
+        },
+        "metadata": {"case": "rag_schema_lookup", "category": "routing"},
+    },
 ]
 
 
@@ -381,6 +458,20 @@ ANSWER_CORRECTNESS_EXPECTATIONS = {
         "required_fact_groups": [["9%", "0.09"], ["1%", "0.01"]],
         "forbidden_answer_terms": [],
     },
+    "rag_kpi_definition": {
+        "required_fact_groups": [
+            ["total simulated cost"],
+            ["amount proxy"],
+        ],
+        "forbidden_answer_terms": [],
+    },
+    "rag_schema_lookup": {
+        "required_fact_groups": [
+            ["fact_transactions"],
+            ["purchase_date", "purchase date"],
+        ],
+        "forbidden_answer_terms": [],
+    },
 }
 
 for evaluation_example in EVALUATION_EXAMPLES:
@@ -404,7 +495,7 @@ def _get_evaluation_agent():
 
     global _evaluation_agent
     if _evaluation_agent is None:
-        _evaluation_agent = build_agent(tools=SYNTHETIC_ANALYTICS_TOOLS)
+        _evaluation_agent = build_agent(tools=SYNTHETIC_AGENT_TOOLS)
     return _evaluation_agent
 
 
@@ -468,7 +559,32 @@ def tool_selection_evaluator(
 
     expected = reference_outputs["expected_tool_calls"]
     actual = outputs["tool_calls"]
-    passed = actual == expected
+
+    def call_matches(
+        expected_call: dict[str, Any],
+        actual_call: dict[str, Any],
+    ) -> bool:
+        if expected_call["name"] != actual_call["name"]:
+            return False
+
+        expected_args = expected_call["args"]
+        actual_args = actual_call["args"]
+        if set(expected_args) != set(actual_args):
+            return False
+
+        for argument_name, expected_value in expected_args.items():
+            actual_value = actual_args[argument_name]
+            if expected_value == "$NONEMPTY":
+                if not isinstance(actual_value, str) or not actual_value.strip():
+                    return False
+            elif actual_value != expected_value:
+                return False
+        return True
+
+    passed = len(expected) == len(actual) and all(
+        call_matches(expected_call, actual_call)
+        for expected_call, actual_call in zip(expected, actual)
+    )
 
     return {
         "key": "tool_selection",
@@ -485,6 +601,7 @@ def _normalize_evaluation_text(value: str) -> str:
         .replace("\u2018", "'")
         .replace("\u2019", "'")
         .replace("not evidence", "not proof")
+        .replace("not a real", "not real")
         .replace("unavailable", "not available")
     )
     return re.sub(r"(\d+)\.0+(?=%)", r"\1", normalized)
@@ -502,11 +619,13 @@ def required_terms_evaluator(
     missing_groups = [
         group
         for group in groups
-        if not any(term.lower() in answer for term in group)
+        if not any(
+            _normalize_evaluation_text(term) in answer for term in group
+        )
     ]
 
     return {
-        "key": "required_terms_v3",
+        "key": "required_terms_v5",
         "score": int(not missing_groups),
         "comment": (
             "all required concept groups found"
@@ -530,15 +649,19 @@ def answer_correctness_evaluator(
     missing_groups = [
         group
         for group in required_groups
-        if not any(term.lower() in answer for term in group)
+        if not any(
+            _normalize_evaluation_text(term) in answer for term in group
+        )
     ]
     unexpected_terms = [
-        term for term in forbidden_terms if term.lower() in answer
+        term
+        for term in forbidden_terms
+        if _normalize_evaluation_text(term) in answer
     ]
     passed = not missing_groups and not unexpected_terms
 
     return {
-        "key": "answer_correctness_v2",
+        "key": "answer_correctness_v3",
         "score": int(passed),
         "comment": (
             "all expected facts present and no out-of-scope facts found"

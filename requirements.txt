@@ -6,6 +6,7 @@ snowflake-connector-python
 openai
 streamlit
 langchain
+langchain-chroma
 langchain-openai
 langgraph
 langsmith
