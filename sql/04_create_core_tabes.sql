@@ -1,0 +1,417 @@
+USE ROLE ACCOUNTADMIN;
+USE WAREHOUSE MERCHANT_XS_WH;
+USE DATABASE MERCHANT_ANALYTICS_DB;
+
+-- 1. DIM_CARD comes from train_raw and it has one row per card_id
+
+CREATE OR REPLACE TABLE ELO_CORE.DIM_CARD AS
+WITH card_metadata AS (
+    SELECT
+        CARD_ID,
+        TRY_TO_DATE(FIRST_ACTIVE_MONTH || '-01') AS FIRST_ACTIVE_MONTH,
+        TRY_TO_NUMBER(FEATURE_1) AS FEATURE_1,
+        TRY_TO_NUMBER(FEATURE_2) AS FEATURE_2,
+        TRY_TO_NUMBER(FEATURE_3) AS FEATURE_3,
+        TRY_TO_DOUBLE(TARGET) AS LOYALTY_TARGET_RAW,
+        'train' AS CARD_SOURCE
+    FROM ELO_RAW.TRAIN_RAW
+    WHERE CARD_ID IS NOT NULL
+
+    UNION ALL
+
+    SELECT
+        CARD_ID,
+        TRY_TO_DATE(FIRST_ACTIVE_MONTH || '-01') AS FIRST_ACTIVE_MONTH,
+        TRY_TO_NUMBER(FEATURE_1) AS FEATURE_1,
+        TRY_TO_NUMBER(FEATURE_2) AS FEATURE_2,
+        TRY_TO_NUMBER(FEATURE_3) AS FEATURE_3,
+        NULL AS LOYALTY_TARGET_RAW,
+        'test' AS CARD_SOURCE
+    FROM ELO_RAW.TEST_RAW
+    WHERE CARD_ID IS NOT NULL
+),
+
+fact_cards AS (
+    SELECT DISTINCT CARD_ID
+    FROM ELO_RAW.HISTORICAL_TRANSACTIONS_RAW
+    WHERE CARD_ID IS NOT NULL
+
+    UNION
+
+    SELECT DISTINCT CARD_ID
+    FROM ELO_RAW.NEW_MERCHANT_TRANSACTIONS_RAW
+    WHERE CARD_ID IS NOT NULL
+),
+
+combined AS (
+    SELECT
+        CARD_ID,
+        FIRST_ACTIVE_MONTH,
+        FEATURE_1,
+        FEATURE_2,
+        FEATURE_3,
+        LOYALTY_TARGET_RAW,
+        CARD_SOURCE
+    FROM card_metadata
+
+    UNION ALL
+
+    SELECT
+        f.CARD_ID,
+        NULL AS FIRST_ACTIVE_MONTH,
+        NULL AS FEATURE_1,
+        NULL AS FEATURE_2,
+        NULL AS FEATURE_3,
+        NULL AS LOYALTY_TARGET_RAW,
+        'transaction_only' AS CARD_SOURCE
+    FROM fact_cards f
+    LEFT JOIN card_metadata m
+        ON f.CARD_ID = m.CARD_ID
+    WHERE m.CARD_ID IS NULL
+),
+
+deduped AS (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (
+            PARTITION BY CARD_ID
+            ORDER BY
+                CASE
+                    WHEN CARD_SOURCE = 'train' THEN 1
+                    WHEN CARD_SOURCE = 'test' THEN 2
+                    WHEN CARD_SOURCE = 'transaction_only' THEN 3
+                    ELSE 4
+                END
+        ) AS rn
+    FROM combined
+)
+
+SELECT
+    CARD_ID,
+    FIRST_ACTIVE_MONTH,
+    FEATURE_1,
+    FEATURE_2,
+    FEATURE_3,
+    LOYALTY_TARGET_RAW,
+    CARD_SOURCE
+FROM deduped
+WHERE rn = 1;
+
+
+-- 2. DIM_MERCHANT from merchant_raw and one row per merchant_id
+
+
+CREATE OR REPLACE TABLE ELO_CORE.DIM_MERCHANT AS
+WITH typed_merchants AS (
+    SELECT
+        MERCHANT_ID,
+
+        MERCHANT_GROUP_ID::VARCHAR AS MERCHANT_GROUP_ID,
+        MERCHANT_CATEGORY_ID::VARCHAR AS MERCHANT_CATEGORY_ID,
+        SUBSECTOR_ID::VARCHAR AS SUBSECTOR_ID,
+
+        CITY_ID::VARCHAR AS CITY_ID,
+        STATE_ID::VARCHAR AS STATE_ID,
+
+        CATEGORY_1::VARCHAR AS CATEGORY_1,
+        CATEGORY_2::VARCHAR AS CATEGORY_2,
+        CATEGORY_4::VARCHAR AS CATEGORY_4,
+
+        MOST_RECENT_SALES_RANGE::VARCHAR AS MOST_RECENT_SALES_RANGE,
+        MOST_RECENT_PURCHASES_RANGE::VARCHAR AS MOST_RECENT_PURCHASES_RANGE,
+
+        TRY_TO_DOUBLE(NUMERICAL_1) AS NUMERICAL_1,
+        TRY_TO_DOUBLE(NUMERICAL_2) AS NUMERICAL_2,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_SALES_LAG3) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_SALES_LAG3
+            END
+        ) AS AVG_SALES_LAG3,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_PURCHASES_LAG3) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_PURCHASES_LAG3
+            END
+        ) AS AVG_PURCHASES_LAG3,
+
+        TRY_TO_NUMBER(ACTIVE_MONTHS_LAG3) AS ACTIVE_MONTHS_LAG3,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_SALES_LAG6) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_SALES_LAG6
+            END
+        ) AS AVG_SALES_LAG6,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_PURCHASES_LAG6) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_PURCHASES_LAG6
+            END
+        ) AS AVG_PURCHASES_LAG6,
+
+        TRY_TO_NUMBER(ACTIVE_MONTHS_LAG6) AS ACTIVE_MONTHS_LAG6,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_SALES_LAG12) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_SALES_LAG12
+            END
+        ) AS AVG_SALES_LAG12,
+
+        TRY_TO_DOUBLE(
+            CASE
+                WHEN LOWER(AVG_PURCHASES_LAG12) IN ('inf', 'infinity', '-inf', '-infinity')
+                    THEN NULL
+                ELSE AVG_PURCHASES_LAG12
+            END
+        ) AS AVG_PURCHASES_LAG12,
+
+        TRY_TO_NUMBER(ACTIVE_MONTHS_LAG12) AS ACTIVE_MONTHS_LAG12,
+
+        LOAD_TS
+    FROM ELO_RAW.MERCHANTS_RAW
+    WHERE MERCHANT_ID IS NOT NULL
+)
+SELECT
+    MERCHANT_ID,
+    MERCHANT_GROUP_ID,
+    MERCHANT_CATEGORY_ID,
+    SUBSECTOR_ID,
+    CITY_ID,
+    STATE_ID,
+    CATEGORY_1,
+    CATEGORY_2,
+    CATEGORY_4,
+    MOST_RECENT_SALES_RANGE,
+    MOST_RECENT_PURCHASES_RANGE,
+    NUMERICAL_1,
+    NUMERICAL_2,
+    AVG_SALES_LAG3,
+    AVG_PURCHASES_LAG3,
+    ACTIVE_MONTHS_LAG3,
+    AVG_SALES_LAG6,
+    AVG_PURCHASES_LAG6,
+    ACTIVE_MONTHS_LAG6,
+    AVG_SALES_LAG12,
+    AVG_PURCHASES_LAG12,
+    ACTIVE_MONTHS_LAG12,
+    LOAD_TS AS RAW_LOAD_TS
+FROM typed_merchants
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY MERCHANT_ID
+    ORDER BY LOAD_TS DESC, MERCHANT_GROUP_ID
+) = 1;
+
+
+-- 3. FACT_TRANSACTIONS comes from both historical and new transactions_raw tables
+-- one row per transaction and no inner join and there are data quality flags
+
+CREATE OR REPLACE TABLE ELO_CORE.FACT_TRANSACTIONS AS
+WITH all_transactions AS (
+    SELECT
+        'historical' AS SOURCE_TYPE,
+        AUTHORIZED_FLAG,
+        CARD_ID,
+        CITY_ID,
+        CATEGORY_1,
+        INSTALLMENTS,
+        CATEGORY_3,
+        MERCHANT_CATEGORY_ID,
+        MERCHANT_ID,
+        MONTH_LAG,
+        PURCHASE_AMOUNT,
+        PURCHASE_DATE,
+        CATEGORY_2,
+        STATE_ID,
+        SUBSECTOR_ID,
+        LOAD_TS
+    FROM ELO_RAW.HISTORICAL_TRANSACTIONS_RAW
+
+    UNION ALL
+
+    SELECT
+        'new_merchant' AS SOURCE_TYPE,
+        AUTHORIZED_FLAG,
+        CARD_ID,
+        CITY_ID,
+        CATEGORY_1,
+        INSTALLMENTS,
+        CATEGORY_3,
+        MERCHANT_CATEGORY_ID,
+        MERCHANT_ID,
+        MONTH_LAG,
+        PURCHASE_AMOUNT,
+        PURCHASE_DATE,
+        CATEGORY_2,
+        STATE_ID,
+        SUBSECTOR_ID,
+        LOAD_TS
+    FROM ELO_RAW.NEW_MERCHANT_TRANSACTIONS_RAW
+),
+
+/*
+PURCHASE_AMOUNT_NORMALIZED = original normalized Elo feature
+AMOUNT_PROXY = derived non-negative proxy used for simulated fee logic
+SIMULATED_PROCESSING_FEE = artificial fee model, not real processor pricing
+SIMULATED_AUTH_ATTEMPT_FEE = artificial cost for declined/unauthorized attempts
+SIMULATED_TOTAL_COST = processing fee + auth attempt fee
+*/
+
+typed_transactions AS (
+    SELECT
+        SOURCE_TYPE,
+
+        AUTHORIZED_FLAG::VARCHAR AS AUTHORIZED_FLAG,
+        CASE WHEN AUTHORIZED_FLAG = 'Y' THEN TRUE ELSE FALSE END AS IS_AUTHORIZED,
+
+        CARD_ID,
+        MERCHANT_ID,
+
+        CITY_ID::VARCHAR AS CITY_ID,
+        STATE_ID::VARCHAR AS STATE_ID,
+        MERCHANT_CATEGORY_ID::VARCHAR AS MERCHANT_CATEGORY_ID,
+        SUBSECTOR_ID::VARCHAR AS SUBSECTOR_ID,
+
+        CATEGORY_1::VARCHAR AS CATEGORY_1,
+        CATEGORY_2::VARCHAR AS CATEGORY_2,
+        CATEGORY_3::VARCHAR AS CATEGORY_3,
+
+        TRY_TO_NUMBER(INSTALLMENTS) AS INSTALLMENTS,
+        TRY_TO_NUMBER(MONTH_LAG) AS MONTH_LAG,
+
+        TRY_TO_DOUBLE(PURCHASE_AMOUNT) AS PURCHASE_AMOUNT_NORMALIZED,
+        ABS(TRY_TO_DOUBLE(PURCHASE_AMOUNT)) AS AMOUNT_PROXY,
+
+        TRY_TO_TIMESTAMP_NTZ(PURCHASE_DATE) AS PURCHASE_TS,
+        TO_DATE(TRY_TO_TIMESTAMP_NTZ(PURCHASE_DATE)) AS PURCHASE_DATE,
+
+        LOAD_TS AS RAW_LOAD_TS,
+
+        CASE WHEN CARD_ID IS NULL THEN TRUE ELSE FALSE END AS MISSING_CARD_FLAG,
+        CASE WHEN MERCHANT_ID IS NULL THEN TRUE ELSE FALSE END AS MISSING_MERCHANT_FLAG,
+        CASE WHEN TRY_TO_TIMESTAMP_NTZ(PURCHASE_DATE) IS NULL THEN TRUE ELSE FALSE END AS INVALID_PURCHASE_TS_FLAG,
+        CASE WHEN TRY_TO_DOUBLE(PURCHASE_AMOUNT) IS NULL THEN TRUE ELSE FALSE END AS INVALID_PURCHASE_AMOUNT_FLAG
+    FROM all_transactions
+),
+
+fee_logic AS (
+    SELECT *,
+
+        -- Elo purchase_amount is normalized/anonymized, not a real dollar amount.
+        -- AMOUNT_PROXY lets us create deterministic simulated cost logic.
+        CASE
+            WHEN PURCHASE_AMOUNT_NORMALIZED IS NULL THEN NULL
+            WHEN IS_AUTHORIZED = TRUE THEN 0.10 + (AMOUNT_PROXY * 0.025)
+                + CASE WHEN COALESCE(INSTALLMENTS, 0) > 1
+                        THEN INSTALLMENTS * 0.01
+                    ELSE 0
+                  END
+            ELSE 0
+        END AS SIMULATED_PROCESSING_FEE,
+
+        CASE
+            WHEN IS_AUTHORIZED = FALSE THEN 0.02
+            ELSE 0
+        END AS SIMULATED_AUTH_ATTEMPT_FEE
+
+        SELECT *,
+
+        COALESCE(SIMULATED_PROCESSING_FEE, 0)
+        + COALESCE(SIMULATED_AUTH_ATTEMPT_FEE, 0)
+            AS TOTAL_SIMULATED_FEE
+
+    FROM typed_transactions
+)
+
+SELECT
+    ROW_NUMBER() OVER (
+        ORDER BY
+            SOURCE_TYPE,
+            PURCHASE_TS,
+            CARD_ID,
+            MERCHANT_ID,
+            PURCHASE_AMOUNT_NORMALIZED,
+            MONTH_LAG
+    ) AS TRANSACTION_SK,
+
+    MD5(
+        COALESCE(SOURCE_TYPE, '') || '|' ||
+        COALESCE(CARD_ID, '') || '|' ||
+        COALESCE(MERCHANT_ID, '') || '|' ||
+        COALESCE(TO_VARCHAR(PURCHASE_TS), '') || '|' ||
+        COALESCE(TO_VARCHAR(PURCHASE_AMOUNT_NORMALIZED), '') || '|' ||
+        COALESCE(TO_VARCHAR(MONTH_LAG), '') || '|' ||
+        COALESCE(AUTHORIZED_FLAG, '')
+    ) AS TRANSACTION_NK_HASH,
+
+    SOURCE_TYPE,
+    AUTHORIZED_FLAG,
+    IS_AUTHORIZED,
+
+    CARD_ID,
+    MERCHANT_ID,
+
+    CITY_ID,
+    STATE_ID,
+    MERCHANT_CATEGORY_ID,
+    SUBSECTOR_ID,
+
+    CATEGORY_1,
+    CATEGORY_2,
+    CATEGORY_3,
+
+    INSTALLMENTS,
+    MONTH_LAG,
+
+    PURCHASE_AMOUNT_NORMALIZED,
+    AMOUNT_PROXY,
+
+    PURCHASE_TS,
+    PURCHASE_DATE,
+
+    TO_NUMBER(TO_CHAR(PURCHASE_DATE, 'YYYYMMDD')) AS DATE_KEY,
+
+    SIMULATED_PROCESSING_FEE,
+    SIMULATED_AUTH_ATTEMPT_FEE,
+    COALESCE(SIMULATED_PROCESSING_FEE, 0)
+        + COALESCE(SIMULATED_AUTH_ATTEMPT_FEE, 0) AS SIMULATED_TOTAL_COST,
+
+    MISSING_CARD_FLAG,
+    MISSING_MERCHANT_FLAG,
+    INVALID_PURCHASE_TS_FLAG,
+    INVALID_PURCHASE_AMOUNT_FLAG,
+
+    RAW_LOAD_TS
+
+FROM fee_logic;
+
+
+-- 4. DIM_DATE from fact_transactions one row per date
+
+CREATE OR REPLACE TABLE ELO_CORE.DIM_DATE AS
+WITH dates AS (
+    SELECT DISTINCT
+        PURCHASE_DATE AS DATE_DAY
+    FROM ELO_CORE.FACT_TRANSACTIONS
+    WHERE PURCHASE_DATE IS NOT NULL
+)
+SELECT
+    TO_NUMBER(TO_CHAR(DATE_DAY, 'YYYYMMDD')) AS DATE_KEY,
+    DATE_DAY,
+    EXTRACT(YEAR FROM DATE_DAY) AS YEAR_NUMBER,
+    EXTRACT(QUARTER FROM DATE_DAY) AS QUARTER_NUMBER,
+    EXTRACT(MONTH FROM DATE_DAY) AS MONTH_NUMBER,
+    TO_CHAR(DATE_DAY, 'YYYY-MM') AS YEAR_MONTH,
+    DATE_TRUNC('MONTH', DATE_DAY) AS MONTH_START_DATE,
+    DATE_TRUNC('WEEK', DATE_DAY) AS WEEK_START_DATE,
+    DAYOFWEEKISO(DATE_DAY) AS DAY_OF_WEEK_ISO
+FROM dates;

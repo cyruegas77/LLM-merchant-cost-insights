@@ -5,3 +5,7 @@ python-dotenv
 snowflake-connector-python
 openai
 streamlit
+langchain
+langchain-openai
+langgraph
+langsmith
