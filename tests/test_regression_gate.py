@@ -32,7 +32,7 @@ class RegressionGateTests(unittest.TestCase):
     def test_gate_fails_for_missing_score(self):
         incomplete_scores = {
             "tool_selection": 1,
-            "required_terms_v2": 1,
+            "required_terms_v3": 1,
         }
 
         summary = summarize_experiment_rows(

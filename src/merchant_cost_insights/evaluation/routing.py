@@ -485,6 +485,7 @@ def _normalize_evaluation_text(value: str) -> str:
         .replace("\u2018", "'")
         .replace("\u2019", "'")
         .replace("not evidence", "not proof")
+        .replace("unavailable", "not available")
     )
     return re.sub(r"(\d+)\.0+(?=%)", r"\1", normalized)
 
@@ -505,7 +506,7 @@ def required_terms_evaluator(
     ]
 
     return {
-        "key": "required_terms_v2",
+        "key": "required_terms_v3",
         "score": int(not missing_groups),
         "comment": (
             "all required concept groups found"
