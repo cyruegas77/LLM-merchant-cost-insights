@@ -90,6 +90,27 @@ class RoutingEvaluationTests(unittest.TestCase):
 
         self.assertEqual(result["score"], 1)
 
+    def test_required_terms_evaluator_normalizes_unavailable(self):
+        reference = {
+            "required_term_groups": [
+                ["cannot", "not available", "does not contain"],
+                ["actual", "real"],
+                ["simulated"],
+            ]
+        }
+
+        result = required_terms_evaluator(
+            {},
+            {
+                "answer": (
+                    "Actual fees are unavailable; only simulated costs exist."
+                )
+            },
+            reference,
+        )
+
+        self.assertEqual(result["score"], 1)
+
     def test_answer_correctness_checks_required_and_forbidden_facts(self):
         reference = {
             "required_fact_groups": [["9%", "0.09"], ["1%", "0.01"]],

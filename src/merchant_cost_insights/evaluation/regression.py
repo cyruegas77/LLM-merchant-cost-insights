@@ -6,7 +6,7 @@ from typing import Any, Iterable
 
 REQUIRED_METRICS = (
     "tool_selection",
-    "required_terms_v2",
+    "required_terms_v3",
     "answer_correctness_v2",
 )
 
